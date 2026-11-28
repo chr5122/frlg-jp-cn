@@ -159,6 +159,25 @@ class OriginalProbeTests(unittest.TestCase):
                 with self.subTest(target=target), self.assertRaises(GateError):
                     CLI.run(parent,self.game,source,"中",target)
 
+    def test_cli_text_file_passes_exact_pages_and_guards_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dialogue.txt"
+            raw = "中A！\n中1。\f中B？".encode("utf8")
+            path.write_bytes(raw)
+            args = ["probe", "--original", "original.gba", "--game", self.game,
+                    "--glyphs", "glyphs.json", "--text-file", str(path)]
+            with patch.object(sys, "argv", args), patch.object(CLI, "run", return_value={}) as runner:
+                self.assertEqual(CLI.main(), 0)
+                self.assertEqual(runner.call_args.args[3], raw.decode("utf8"))
+            with patch.object(sys, "argv", args + ["--output", str(path)]), patch.object(CLI, "run") as runner:
+                self.assertEqual(CLI.main(), 1)
+                runner.assert_not_called()
+            self.assertEqual(path.read_bytes(), raw)
+            path.write_bytes(b"\xff")
+            with patch.object(sys, "argv", args), patch.object(CLI, "run") as runner:
+                self.assertEqual(CLI.main(), 1)
+                runner.assert_not_called()
+
     def test_production_cli_wrong_input_no_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent,source,out=(Path(tmp)/name for name in ("original.gba","glyphs.json","new.gba"))

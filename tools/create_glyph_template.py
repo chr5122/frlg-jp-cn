@@ -33,12 +33,20 @@ def template(line: str, source: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--text", required=True, help="up to two pages separated by form feed")
+    text_input = parser.add_mutually_exclusive_group(required=True)
+    text_input.add_argument("--text", help="up to two pages separated by form feed")
+    text_input.add_argument("--text-file", type=Path, help="UTF-8 file containing exact text, including newline and form-feed characters")
     parser.add_argument("--source", required=True, help="describe the intended glyph source and permission")
     parser.add_argument("--output", type=Path, required=True, help="new JSON file only")
     args = parser.parse_args()
     try:
-        document = template(args.text, args.source)
+        if args.text_file is not None:
+            if args.output.resolve() == args.text_file.resolve():
+                raise GateError("output must not be the text input")
+            line = args.text_file.read_bytes().decode("utf8")
+        else:
+            line = args.text
+        document = template(line, args.source)
         encoded = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf8")
         with args.output.open("xb") as handle:
             handle.write(encoded)

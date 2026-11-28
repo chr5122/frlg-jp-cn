@@ -46,12 +46,25 @@ def main():
     parser.add_argument("--original", type=Path, required=True)
     parser.add_argument("--game", choices=tuple(PROFILES), required=True)
     parser.add_argument("--glyphs", type=Path, required=True)
-    parser.add_argument("--text", required=True, help="up to two pages separated by form feed, at most 28 characters total")
+    text_input = parser.add_mutually_exclusive_group(required=True)
+    text_input.add_argument("--text", help="up to two pages separated by form feed, at most 28 characters total")
+    text_input.add_argument("--text-file", type=Path, help="UTF-8 file containing exact text, including newline and form-feed characters")
     parser.add_argument("--output", type=Path, help="new file only; default is in-memory validation")
     parser.add_argument("--arm-prefix", default="arm-none-eabi-")
     args = parser.parse_args()
     try:
-        report = run(args.original, args.game, args.glyphs, args.text, args.output, args.arm_prefix)
+        if args.text_file is not None:
+            if args.output is not None and args.output.resolve() == args.text_file.resolve():
+                raise GateError("output must not be the text input")
+            text_bytes = args.text_file.read_bytes()
+            line = text_bytes.decode("utf8")
+        else:
+            line = args.text
+        report = run(args.original, args.game, args.glyphs, line, args.output, args.arm_prefix)
+        if args.text_file is not None:
+            if sha(args.text_file.read_bytes()) != sha(text_bytes):
+                raise GateError("text input changed during build")
+            report["text_input_sha256"] = sha(text_bytes)
         print(json.dumps(report, indent=2))
     except (GateError, OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)

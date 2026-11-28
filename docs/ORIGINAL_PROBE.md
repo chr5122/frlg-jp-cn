@@ -75,6 +75,17 @@ python3 -B tools/build_original_probe.py --game leafgreen-jp-rev0 --original /pa
 
 两页共用字库，总计最多28个字符。第一页停留等待按键，第二页结束时再次等待；模板工具也接受相同的换页字符。不能输入`{PAGE}`等控制码文本来代替。
 
+也可以把相同的对白保存在 UTF-8 文件里，让模板工具和构建器读取同一份内容：
+
+```sh
+printf '中A！\n中1。\f中B？\n中2！' > build/dialogue.txt
+python3 -B tools/create_glyph_template.py --text-file build/dialogue.txt --source '自己绘制，允许用于本实验' --output build/from_text.json
+# 绘制字形后，使用同一对白文件：
+python3 -B tools/build_original_probe.py --game leafgreen-jp-rev0 --original /path/to/BPGJ-original.gba --glyphs build/my_drawn.json --text-file build/dialogue.txt --output build/leafgreen-file-probe.gba
+```
+
+`--text-file` 与 `--text` 二选一；文件逐字读取，包含文件结尾的换行、回车和换页符，**不会自动删掉末尾换行**。空行、Windows CRLF 中的回车或其他不支持的字符会被拒绝；请使用 UTF-8 和实际 LF 换行，不要输入转义形式的 `\\n` 或 `\\f`。构建报告包含文件内容的 SHA-256，但不上传文件。
+
 打开新实验ROM，从头进入新游戏，翻过开场说明页，到大木博士首句。应看到自绘测试字；按A／B继续后回到日文对白。不要加载或创建存档，也不要把实验文件当作正式汉化发布版。
 
 ## 明确支持的范围

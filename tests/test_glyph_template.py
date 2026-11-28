@@ -66,6 +66,31 @@ class GlyphTemplateTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertFalse(bad.exists())
 
+    def test_cli_text_file_pages_and_input_protection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source = base / "text.txt"
+            source.write_bytes("中A！\n文1。\f中B？".encode("utf8"))
+            output = base / "glyphs.json"
+            command = [sys.executable, "-B", str(SCRIPT), "--text-file", str(source),
+                       "--source", "Self-drawn", "--output", str(output)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([g["unicode"] for g in json.loads(output.read_bytes())["glyphs"]], ["中", "文"])
+            before = source.read_bytes()
+            command[-1] = str(source)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual(source.read_bytes(), before)
+            command[-1] = str(base / "invalid.json")
+            source.write_bytes(b"\xff")
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertFalse(Path(command[-1]).exists())
+            source.write_bytes("中\n".encode("utf8"))
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertFalse(Path(command[-1]).exists())
+            command.extend(["--text", "中"])
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
     def test_native_characters_not_allocated(self):
         doc = module.template("中 HP10！\n文ok？", "Self-drawn")
         self.assertEqual([g["unicode"] for g in doc["glyphs"]], ["中", "文"])
