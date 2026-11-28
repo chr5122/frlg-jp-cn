@@ -90,6 +90,42 @@ def compile_code(length: int, prefix: str = "arm-none-eabi-"):
     return code, {str(source.relative_to(ROOT)): sha(source.read_bytes()) for source in sources}
 
 
+def prepare_text(glyph_document: dict, line: str):
+    """Validate and encode this bounded probe without ROM access or a compiler."""
+    artifacts, font_report = build_font(glyph_document)
+    cmap = {item["unicode"]: {"_gid": int(item["glyph_id"], 0) if isinstance(item["glyph_id"], str)
+                            else item["glyph_id"]} for item in glyph_document["glyphs"]}
+    pages = text_pages(line)
+    lines = [item for page in pages for item in page]
+    chars = "".join(lines)
+    missing = list(dict.fromkeys(c for c in chars if c not in cmap and c not in NATIVE_TEXT))
+    if missing:
+        raise GateError("unallocated or unsupported characters: " + ", ".join(repr(c) for c in missing))
+    if not any(c in cmap for c in chars):
+        raise GateError("probe text requires at least one private character")
+    widths = [sum(16 if c in NATIVE_TEXT else 12 for c in item) for item in lines]
+    # This first-line consumer uses native StringCopy, which is byte-FF-terminated.
+    # Refuse such IDs rather than silently truncating; a general engine needs an adapter.
+    if any(255 in cmap[c]["_gid"].to_bytes(2, "big") for c in chars if c in cmap):
+        raise GateError("probe native StringCopy cannot carry glyph IDs containing FF")
+    # Keep the probe visible until A/B, rather than auto-advancing on FF.
+    stream = (bytes.fromhex("fc0604") + b"\xfb".join(
+        b"\xfe".join(encode(item, cmap, require_end=False) for item in page)
+        for page in pages) + bytes.fromhex("faff"))
+    # 28 private characters plus at most two line breaks and a page separator.
+    if len(stream) > 92:
+        raise GateError("probe stream exceeds the experimental copy bound")
+    used = list(dict.fromkeys(c for c in chars if c in cmap))
+    pixels = {item["unicode"]: item["pixels"] for item in glyph_document["glyphs"]}
+    blank = [c for c in used if not any(pixel for row in pixels[c] for pixel in row)]
+    details = dict(page_count=len(pages), line_count=len(lines),
+                   character_count=len(chars), line_width_budgets=widths,
+                   text_size=len(stream), used_private_characters=used,
+                   blank_private_characters=blank, runtime="UNOBSERVED",
+                   complete_translation=False)
+    return artifacts, font_report, cmap, pages, lines, chars, widths, stream, details
+
+
 def build(parent: bytes, game: str, glyph_document: dict, line: str, *, arm_prefix="arm-none-eabi-"):
     profile = PROFILES.get(game)
     if not profile or len(parent) != profile["size"] or sha(parent) != profile["sha256"]:
@@ -106,27 +142,7 @@ def build(parent: bytes, game: str, glyph_document: dict, line: str, *, arm_pref
         raise GateError("native tile decoder mismatch")
     if any(value != 255 for value in span(parent, POOL, POOL_END-POOL)):
         raise GateError("original-only reserved pool is not entirely FF")
-    artifacts, font_report = build_font(glyph_document)
-    cmap = {item["unicode"]: {"_gid": int(item["glyph_id"], 0) if isinstance(item["glyph_id"], str)
-                            else item["glyph_id"]} for item in glyph_document["glyphs"]}
-    pages = text_pages(line)
-    lines = [item for page in pages for item in page]
-    chars = "".join(lines)
-    if (any(c not in cmap and c not in NATIVE_TEXT for c in chars) or
-            not any(c in cmap for c in chars)):
-        raise GateError("probe text requires allocated private characters or supported native characters, including a private character")
-    widths = [sum(16 if c in NATIVE_TEXT else 12 for c in item) for item in lines]
-    # This first-line consumer uses native StringCopy, which is byte-FF-terminated.
-    # Refuse such IDs rather than silently truncating; a general engine needs an adapter.
-    if any(255 in cmap[c]["_gid"].to_bytes(2, "big") for c in chars if c in cmap):
-        raise GateError("probe native StringCopy cannot carry glyph IDs containing FF")
-    # Keep the probe visible until A/B, rather than auto-advancing on FF.
-    stream = (bytes.fromhex("fc0604") + b"\xfb".join(
-        b"\xfe".join(encode(item, cmap, require_end=False) for item in page)
-        for page in pages) + bytes.fromhex("faff"))
-    # 28 private characters plus at most two line breaks and a page separator.
-    if len(stream) > 92:
-        raise GateError("probe stream exceeds the experimental copy bound")
+    artifacts, font_report, cmap, pages, lines, chars, widths, stream, _ = prepare_text(glyph_document, line)
     code, sources = compile_code(len(stream), arm_prefix)
     font_pages = font_report["pages"]
     page_locations = {page: FONT+index*0x4000 for index, page in enumerate(font_pages)}
